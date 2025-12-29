@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ストイック予算管理 - 完全版</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <p id="date-display"></p>
+            <h1>今日あと使えるお金</h1>
+        </header>
+
+        <div class="budget-display" id="status-color">
+            <span id="remaining-today">0</span><small>円</small>
+        </div>
+
+        <div id="debt-panel" class="debt-card" style="display: none;">
+            <label>🚨 現在の総赤字（借金）</label>
+            <p><span id="total-debt">0</span>円</p>
+            <small>※節約してこの数字を0にしましょう</small>
+        </div>
+
+        <div class="card">
+            <div class="input-group">
+                <label>会計金額を入力</label>
+                <div class="add-row">
+                    <input type="number" id="expense-input" placeholder="例: 500" inputmode="numeric">
+                    <button onclick="addExpense()" class="btn-add">追加</button>
+                </div>
+            </div>
+            <p class="today-total-info">今日の合計支出: <span id="today-total-spent">0</span>円</p>
+        </div>
+
+        <div class="info-grid">
+            <div class="info-item">
+                <label>今日（現実）の支給額</label>
+                <p><span id="morning-limit">0</span>円</p>
+                <small id="supply-note" style="font-size: 0.6rem; color: #d32f2f; font-weight: bold;"></small>
+            </div>
+            <div class="info-item">
+                <label>月末まで残り</label>
+                <p><span id="days-left">0</span>日</p>
+            </div>
+        </div>
+
+        <button onclick="finishDay()" class="btn-finish">今日を終了してデータを更新</button>
+
+        <div class="settings-card">
+            <details>
+                <summary>予算・固定費の詳細設定</summary>
+                
+                <div style="text-align: right; margin-bottom: 10px;">
+                    <button id="lock-btn" onclick="toggleLock()" style="font-size: 0.7rem; padding: 5px 10px; border-radius: 5px; border: 1px solid #ccc; background: #eee; cursor: pointer;">
+                        🔓 設定を編集する
+                    </button>
+                </div>
+
+                <div id="settings-fields">
+                    <div class="input-group setting-item">
+                        <label>1. 月の総支給額（給料など）</label>
+                        <input type="number" id="monthly-budget" class="lockable" disabled oninput="calculate()">
+                    </div>
+
+                    <div class="input-group setting-item">
+                        <label>2. 毎月の固定費合計</label>
+                        <input type="number" id="fixed-costs" class="lockable" disabled oninput="calculate()">
+                        <small>家賃・光熱費・サブスクなど</small>
+                    </div>
+
+                    <div class="result-box">
+                        <div>今月の自由なお金: <span id="flexible-budget">0</span>円</div>
+                        <div style="margin-top: 8px; border-top: 1px dashed #c7d2fe; padding-top: 8px;">
+                            本来の一日の支給額: <span id="daily-standard-limit" style="font-size: 1.1rem;">0</span>円
+                        </div>
+                    </div>
+
+                    <div class="input-group setting-item">
+                        <label>3. 1日の最低支給額（生存ライン）</label>
+                        <input type="number" id="min-supply" class="lockable" disabled oninput="calculate()">
+                    </div>
+
+                    <div class="input-group setting-item">
+                        <label>4. 現在の持越残高（手動調整用）</label>
+                        <input type="number" id="carry-over-balance" class="lockable" disabled oninput="calculate()">
+                    </div>
+
+                    <button id="reset-btn" onclick="resetData()" class="btn-reset lockable" disabled>全データをリセット</button>
+                </div>
+            </details>
+        </div>
+    </div>
+
+    <script>
+        // データの読み込み
+        window.onload = function() {
+            document.getElementById('monthly-budget').value = localStorage.getItem('monthlyBudget') || 200000;
+            document.getElementById('fixed-costs').value = localStorage.getItem('fixedCosts') || 0;
+            document.getElementById('carry-over-balance').value = localStorage.getItem('carryOverBalance') || 0;
+            document.getElementById('min-supply').value = localStorage.getItem('minSupply') || 500;
+            
+            sessionStorage.setItem('todayTotal', localStorage.getItem('todayTotalSave') || 0);
+            
+            const now = new Date();
+            document.getElementById('date-display').textContent = `${now.getMonth() + 1}月${now.getDate()}日の予算`;
+            
+            calculate();
+        };
+
+        // ロック切り替え機能
+        function toggleLock() {
+            const fields = document.querySelectorAll('.lockable');
+            const btn = document.getElementById('lock-btn');
+            const isLocked = fields[0].disabled;
+
+            if (isLocked) {
+                if (confirm("【警告】設定を変更すると計画が崩れる可能性があります。本当に編集しますか？")) {
+                    fields.forEach(f => f.disabled = false);
+                    btn.textContent = "🔒 編集を終了してロック";
+                    btn.style.background = "#fff3cd";
+                }
+            } else {
+                fields.forEach(f => f.disabled = true);
+                btn.textContent = "🔓 設定を編集する";
+                btn.style.background = "#eee";
+                alert("設定をロックしました。");
+            }
+        }
+
+        // 支出の追加
+        function addExpense() {
+            const input = document.getElementById('expense-input');
+            const val = Number(input.value);
+            if (val <= 0) return;
+
+            let currentTodayTotal = Number(sessionStorage.getItem('todayTotal'));
+            currentTodayTotal += val;
+            sessionStorage.setItem('todayTotal', currentTodayTotal);
+            localStorage.setItem('todayTotalSave', currentTodayTotal);
+            input.value = "";
+            calculate();
+        }
+
+        // 全計算ロジック
+        function calculate() {
+            const monthlyBudget = Number(document.getElementById('monthly-budget').value);
+            const fixedCosts = Number(document.getElementById('fixed-costs').value);
+            const carryOverBalance = Number(document.getElementById('carry-over-balance').value);
+            const minSupply = Number(document.getElementById('min-supply').value);
+            const todaySpent = Number(sessionStorage.getItem('todayTotal'));
+
+            const now = new Date();
+            const totalDays = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+            const daysLeft = totalDays - now.getDate() + 1;
+
+            localStorage.setItem('monthlyBudget', monthlyBudget);
+            localStorage.setItem('fixedCosts', fixedCosts);
+            localStorage.setItem('carryOverBalance', carryOverBalance);
+            localStorage.setItem('minSupply', minSupply);
+
+            const flexibleBudget = monthlyBudget - fixedCosts;
+            document.getElementById('flexible-budget').textContent = flexibleBudget.toLocaleString();
+
+            const baseDailyLimit = Math.floor(flexibleBudget / totalDays);
+            document.getElementById('daily-standard-limit').textContent = baseDailyLimit.toLocaleString();
+            
+            const theoreticalLimit = baseDailyLimit + carryOverBalance;
+            const morningLimit = Math.max(minSupply, theoreticalLimit);
+            const remainingToday = morningLimit - todaySpent;
+
+            const debtPanel = document.getElementById('debt-panel');
+            if (carryOverBalance < 0) {
+                debtPanel.style.display = 'block';
+                document.getElementById('total-debt').textContent = Math.abs(carryOverBalance).toLocaleString();
+            } else {
+                debtPanel.style.display = 'none';
+            }
+
+            document.getElementById('days-left').textContent = daysLeft;
+            document.getElementById('morning-limit').textContent = morningLimit.toLocaleString();
+            document.getElementById('remaining-today').textContent = remainingToday.toLocaleString();
+            document.getElementById('today-total-spent').textContent = todaySpent.toLocaleString();
+
+            const note = document.getElementById('supply-note');
+            note.textContent = (theoreticalLimit < minSupply && carryOverBalance < 0) ? `⚠ 最低額(${minSupply}円)を支給中` : "";
+
+            const statusColor = document.getElementById('status-color');
+            if (remainingToday < 0) {
+                statusColor.style.color = "#ff4d4d";
+            } else if (remainingToday < (morningLimit * 0.2)) {
+                statusColor.style.color = "#ff9800";
+            } else {
+                statusColor.style.color = "#4CAF50";
+            }
+        }
+
+        // 1日の終了処理
+        function finishDay() {
+            if (!confirm("今日を終了しますか？残金はすべて明日に持ち越されます。")) return;
+
+            const monthlyBudget = Number(document.getElementById('monthly-budget').value);
+            const fixedCosts = Number(document.getElementById('fixed-costs').value);
+            const carryOverBalance = Number(document.getElementById('carry-over-balance').value);
+            const todaySpent = Number(sessionStorage.getItem('todayTotal'));
+
+            const now = new Date();
+            const totalDays = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+            const baseDailyLimit = Math.floor((monthlyBudget - fixedCosts) / totalDays);
+
+            const nextCarryOver = (baseDailyLimit + carryOverBalance) - todaySpent;
+            
+            localStorage.setItem('carryOverBalance', nextCarryOver);
+            localStorage.setItem('todayTotalSave', 0);
+            sessionStorage.setItem('todayTotal', 0);
+
+            alert(`更新完了！現在の貯金/赤字: ${nextCarryOver}円`);
+            location.reload(); 
+        }
+
+        // データリセット
+        function resetData() {
+            if (confirm("全データを削除しますか？")) {
+                localStorage.clear();
+                sessionStorage.clear();
+                location.reload();
+            }
+        }
+    </script>
+</body>
+</html>
